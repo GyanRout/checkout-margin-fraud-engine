@@ -22,7 +22,9 @@ def compute_expected_loss_curve(
     thresholds: np.ndarray | None = None,
 ) -> pd.DataFrame:
     if thresholds is None:
-        thresholds = np.round(np.linspace(0.05, 0.90, 86), 3)
+        p_max = float(np.nanmax(df[prob_col].to_numpy(dtype=np.float64)))
+        upper = min(0.90, max(0.12, np.ceil(p_max * 100.0) / 100.0 + 0.02))
+        thresholds = np.round(np.linspace(0.005, upper, 120), 4)
 
     probs = df[prob_col].to_numpy(dtype=np.float64)
     y_true = df["is_chargeback"].to_numpy(dtype=np.int64)

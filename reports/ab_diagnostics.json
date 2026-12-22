@@ -1,0 +1,56 @@
+{
+  "overall_srm": {
+    "total": 247256.0,
+    "chi2_stat": 29.790160804995633,
+    "p_value": 4.8142911140327986e-08,
+    "srm_flag": true,
+    "observed_treatment_share": 0.4945117610897208,
+    "expected_treatment_share": 0.5
+  },
+  "srm_by_os": {
+    "Android": {
+      "total": 152731.0,
+      "chi2_stat": 40.30197536845827,
+      "p_value": 2.1758886139353547e-10,
+      "srm_flag": true,
+      "observed_treatment_share": 0.4918778767899117,
+      "expected_treatment_share": 0.5
+    },
+    "Web": {
+      "total": 37447.0,
+      "chi2_stat": 0.5928645819424787,
+      "p_value": 0.44131353562035947,
+      "srm_flag": false,
+      "observed_treatment_share": 0.4980105215371058,
+      "expected_treatment_share": 0.5
+    },
+    "iOS": {
+      "total": 57078.0,
+      "chi2_stat": 0.12362030905077263,
+      "p_value": 0.7251406661627721,
+      "srm_flag": false,
+      "observed_treatment_share": 0.49926416482707875,
+      "expected_treatment_share": 0.5
+    }
+  },
+  "effect_ci": {
+    "p_treatment": 0.42828634753948197,
+    "p_control": 0.4279793575229027,
+    "diff": 0.00030699001657924496,
+    "ci_low": -0.0035939374607668008,
+    "ci_high": 0.004207917493925291
+  },
+  "mde_info": {
+    "baseline_rate": 0.4279793575229027,
+    "n_per_arm": 122271.0,
+    "abs_mde": 0.005606274586548515,
+    "rel_mde": 0.01309940418387703
+  },
+  "peeking_sim": {
+    "n_looks": 20.0,
+    "nominal_alpha": 0.05,
+    "fixed_horizon_fpr": 0.054,
+    "uncorrected_peeking_fpr": 0.233
+  },
+  "figure_path": "C:\\Users\\gyanr\\Desktop\\checkout-margin-fraud-engine\\reports\\figures\\ab_diagnostics.png"
+}

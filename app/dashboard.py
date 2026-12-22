@@ -186,8 +186,10 @@ def main() -> None:
             return
 
         if metrics:
+            backends = ", ".join(metrics.get("model_backends_used", ["unknown"]))
+            st.caption(f"Model backends recorded: `{backends}`")
             m_cols = st.columns(3)
-            m_cols[0].metric("OOF PR-AUC (Calibrated LGBM)", f"{metrics.get('oof_lgbm_calibrated', {}).get('pr_auc', 0.0):.3f}")
+            m_cols[0].metric("OOF PR-AUC (Calibrated GBDT)", f"{metrics.get('oof_lgbm_calibrated', {}).get('pr_auc', 0.0):.3f}")
             m_cols[1].metric("OOF PR-AUC (LogReg Baseline)", f"{metrics.get('oof_logreg', {}).get('pr_auc', 0.0):.3f}")
             m_cols[2].metric("Brier Score (Calibrated)", f"{metrics.get('oof_lgbm_calibrated', {}).get('brier_score', 0.0):.4f}")
 
@@ -206,13 +208,15 @@ def main() -> None:
         def_row = curve_df.iloc[(curve_df["threshold"] - 0.50).abs().argsort().iloc[0]]
 
         opt_t = float(opt_row["threshold"])
-        block_t = float(min(0.90, max(opt_t + 0.35, 0.72)))
-        savings_vs_050 = float(def_row["total_loss_inr"] - opt_row["total_loss_inr"])
+        ref_row = curve_df.iloc[(curve_df["threshold"] - 0.50).abs().argsort().iloc[0]]
+        ref_t = float(ref_row["threshold"])
+        block_t = float(max(opt_t, np.quantile(preds["prob_lgbm_calibrated"].to_numpy(dtype=np.float64), 0.995)))
+        savings_vs_ref = float(ref_row["total_loss_inr"] - opt_row["total_loss_inr"])
 
         k1, k2, k3, k4 = st.columns(4)
         k1.metric("Optimal Threshold", f"{opt_t:.2f}")
         k2.metric("Expected Loss @ Optimal (₹)", f"{opt_row['total_loss_inr']:,.0f}")
-        k3.metric("Savings vs 0.50 Cutoff (₹)", f"{savings_vs_050:+,.0f}")
+        k3.metric(f"Savings vs {ref_t:.2f} Cutoff (₹)", f"{savings_vs_ref:+,.2f}")
         k4.metric("Recall @ Optimal", f"{opt_row['recall'] * 100:.1f}%")
 
         st.subheader("Expected Rupee Loss Across Thresholds")

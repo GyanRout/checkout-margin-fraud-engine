@@ -2,7 +2,7 @@
 -- Dialect: DuckDB SQL
 -- Purpose: A/B variant split counts, SRM ratio checks, guardrails, and pre/early-window balance.
 
-WITH session_exposure AS (
+WITH session_agg AS (
     SELECT
         e.session_id,
         e.user_id,
@@ -14,7 +14,6 @@ WITH session_exposure AS (
         e.app_version,
         e.ab_variant,
         MIN(e.ts) AS exposure_ts,
-        CAST(FLOOR(DATE_DIFF('day', MIN(e.ts) OVER (), MIN(e.ts)) / 7) + 1 AS INT) AS experiment_week,
         MAX(CASE WHEN e.step = 'checkout' THEN 1 ELSE 0 END) AS reached_checkout,
         MAX(CASE WHEN e.step = 'payment_attempt' THEN 1 ELSE 0 END) AS reached_attempt,
         MAX(CASE WHEN e.step = 'paid' THEN 1 ELSE 0 END) AS converted_paid,
@@ -33,6 +32,26 @@ WITH session_exposure AS (
         e.gateway,
         e.app_version,
         e.ab_variant
+),
+
+session_exposure AS (
+    SELECT
+        session_id,
+        user_id,
+        device_os,
+        city_tier,
+        acquisition_channel,
+        signup_date,
+        gateway,
+        app_version,
+        ab_variant,
+        exposure_ts,
+        CAST(FLOOR(DATE_DIFF('day', MIN(exposure_ts) OVER (), exposure_ts) / 7) + 1 AS INT) AS experiment_week,
+        reached_checkout,
+        reached_attempt,
+        converted_paid,
+        latency_ms
+    FROM session_agg
 ),
 
 -- Check 1: Variant split counts & deviation from 50/50 by device_os.

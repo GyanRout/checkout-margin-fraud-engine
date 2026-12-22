@@ -89,10 +89,10 @@ def compute_point_in_time_features(
         prior_7d_spend[idx_pos] = s_7d
         prior_order_count[idx_pos] = hist_n
 
-    df["user_prior_orders_15m"] = prior_15m_count
-    df["user_prior_orders_24h"] = prior_24h_count
-    df["user_prior_spend_7d"] = prior_7d_spend
-    df["user_prior_order_count"] = prior_order_count
+    df["user_prior_orders_15m"] = np.nan_to_num(prior_15m_count, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+    df["user_prior_orders_24h"] = np.nan_to_num(prior_24h_count, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+    df["user_prior_spend_7d"] = np.nan_to_num(prior_7d_spend, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+    df["user_prior_order_count"] = np.nan_to_num(prior_order_count, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
     # Calendar, margin, and interaction features available at checkout time.
     df["order_hour"] = df["order_ts"].dt.hour.astype(np.int16)

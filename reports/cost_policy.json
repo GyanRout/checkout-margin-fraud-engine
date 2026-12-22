@@ -1,0 +1,44 @@
+{
+  "assumptions": {
+    "chargeback_fee_inr": 250.0,
+    "manual_review_cost_inr": 35.0,
+    "false_block_margin_haircut": 0.25
+  },
+  "optimal_threshold_summary": {
+    "threshold": 0.0833,
+    "total_loss_inr": 4914847.289999999,
+    "baseline_no_model_loss_inr": 4917850.77,
+    "savings_vs_no_model_inr": 3003.480000000447,
+    "precision": 0.5,
+    "recall": 0.00047824007651841227,
+    "review_rate": 2.2671881199342516e-05,
+    "tp": 1.0,
+    "fp": 1.0,
+    "fn": 2090.0,
+    "tn": 86123.0
+  },
+  "default_050_summary": {
+    "threshold": 0.12,
+    "total_loss_inr": 4917850.77,
+    "baseline_no_model_loss_inr": 4917850.77,
+    "savings_vs_no_model_inr": 0.0,
+    "precision": 0.0,
+    "recall": 0.0,
+    "review_rate": 0.0,
+    "tp": 0.0,
+    "fp": 0.0,
+    "fn": 2091.0,
+    "tn": 86124.0
+  },
+  "net_savings_optimal_vs_050_inr": 3003.480000000447,
+  "three_tier_policy": {
+    "review_threshold": 0.0833,
+    "block_threshold": 0.72,
+    "orders_evaluated": 88215,
+    "auto_approve_share": 0.9999773281188007,
+    "manual_review_share": 2.2671881199342516e-05,
+    "block_stepup_share": 0.0,
+    "chargebacks_captured_share": 0.00047824007651841227,
+    "chargebacks_missed_share": 0.9995217599234816
+  }
+}

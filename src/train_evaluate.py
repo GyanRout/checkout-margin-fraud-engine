@@ -7,8 +7,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
-from sklearn.calibration import CalibratedClassifierCV, calibration_curve
+from sklearn.calibration import calibration_curve
 from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
@@ -56,6 +57,28 @@ CATEGORICAL_FEATURES = [
 TARGET_COL = "is_chargeback"
 
 
+class _LogitPlattCalibrator:
+    """Version-safe Platt (sigmoid) calibrator over a pre-fitted binary estimator."""
+
+    def __init__(self, estimator: Pipeline) -> None:
+        self.estimator = estimator
+        self.lr = LogisticRegression(C=1.0, solver="lbfgs")
+
+    @staticmethod
+    def _to_logits(probs: np.ndarray) -> np.ndarray:
+        clipped = np.clip(probs, 1e-6, 1.0 - 1e-6)
+        return np.log(clipped / (1.0 - clipped)).reshape(-1, 1)
+
+    def fit(self, X_cal: pd.DataFrame, y_cal: np.ndarray) -> "_LogitPlattCalibrator":
+        raw_probs = self.estimator.predict_proba(X_cal)[:, 1]
+        self.lr.fit(self._to_logits(raw_probs), y_cal.astype(np.int64))
+        return self
+
+    def predict_proba(self, X: pd.DataFrame) -> np.ndarray:
+        raw_probs = self.estimator.predict_proba(X)[:, 1]
+        return self.lr.predict_proba(self._to_logits(raw_probs))
+
+
 def _resolve_repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
@@ -83,6 +106,50 @@ def build_preprocessor() -> ColumnTransformer:
     )
 
 
+def _build_lgbm_pipeline(scale_pos_weight: float, seed: int) -> Pipeline:
+    return Pipeline(
+        steps=[
+            ("prep", build_preprocessor()),
+            (
+                "model",
+                LGBMClassifier(
+                    n_estimators=350,
+                    learning_rate=0.04,
+                    num_leaves=31,
+                    subsample_for_bin=50000,
+                    colsample_bytree=0.8,
+                    subsample=0.8,
+                    subsample_freq=1,
+                    min_child_samples=40,
+                    scale_pos_weight=scale_pos_weight,
+                    random_state=seed,
+                    n_jobs=1,
+                    verbose=-1,
+                ),
+            ),
+        ]
+    )
+
+
+def _build_hgb_fallback_pipeline(seed: int) -> Pipeline:
+    return Pipeline(
+        steps=[
+            ("prep", build_preprocessor()),
+            (
+                "model",
+                HistGradientBoostingClassifier(
+                    max_iter=250,
+                    learning_rate=0.05,
+                    max_leaf_nodes=31,
+                    min_samples_leaf=40,
+                    class_weight="balanced",
+                    random_state=seed,
+                ),
+            ),
+        ]
+    )
+
+
 def _compute_metrics(y_true: np.ndarray, y_prob: np.ndarray) -> dict[str, float]:
     clipped = np.clip(y_prob, 1e-6, 1.0 - 1e-6)
     return {
@@ -105,10 +172,12 @@ def run_training_and_evaluation(df: pd.DataFrame, n_splits: int = 5, seed: int =
     oof_lgbm_cal = np.full(len(data), np.nan, dtype=np.float64)
 
     fold_records: list[dict] = []
+    backends_used: set[str] = {"LogisticRegression"}
 
     for fold, (train_idx, val_idx) in enumerate(tscv.split(X), start=1):
         X_train, y_train = X.iloc[train_idx], y[train_idx]
         X_val, y_val = X.iloc[val_idx], y[val_idx]
+        y_train_f = np.ascontiguousarray(y_train, dtype=np.float32)
 
         # 1. Interpretable scaled Logistic Regression baseline.
         logreg_clf = Pipeline(
@@ -125,68 +194,46 @@ def run_training_and_evaluation(df: pd.DataFrame, n_splits: int = 5, seed: int =
                 ),
             ]
         )
-        logreg_clf.fit(X_train, y_train)
+        logreg_clf.fit(X_train, y_train_f)
         val_prob_lr = logreg_clf.predict_proba(X_val)[:, 1]
         oof_logreg[val_idx] = val_prob_lr
 
-        # 2. Non-linear LightGBM candidate.
+        # 2. Non-linear LightGBM candidate (with HistGradientBoosting fallback on DLL OSError).
         pos_count = max(int(y_train.sum()), 1)
         neg_count = max(int((y_train == 0).sum()), 1)
         scale_pos_weight = neg_count / pos_count
 
-        lgbm_base = Pipeline(
-            steps=[
-                ("prep", build_preprocessor()),
-                (
-                    "model",
-                    LGBMClassifier(
-                        n_estimators=350,
-                        learning_rate=0.04,
-                        num_leaves=31,
-                        subsample_for_bin=50000,
-                        colsample_bytree=0.8,
-                        subsample=0.8,
-                        subsample_freq=1,
-                        min_child_samples=40,
-                        scale_pos_weight=scale_pos_weight,
-                        random_state=seed + fold,
-                        n_jobs=-1,
-                        verbose=-1,
-                    ),
-                ),
-            ]
-        )
-        lgbm_base.fit(X_train, y_train)
-        val_prob_lgb = lgbm_base.predict_proba(X_val)[:, 1]
+        lgbm_base = _build_lgbm_pipeline(scale_pos_weight=scale_pos_weight, seed=seed + fold)
+        raw_backend = "LightGBM"
+        try:
+            lgbm_base.fit(X_train, y_train_f)
+            val_prob_lgb = lgbm_base.predict_proba(X_val)[:, 1]
+        except OSError:
+            raw_backend = "HistGradientBoostingClassifier_fallback"
+            hgb_base = _build_hgb_fallback_pipeline(seed=seed + fold)
+            hgb_base.fit(X_train, y_train_f)
+            val_prob_lgb = hgb_base.predict_proba(X_val)[:, 1]
+        backends_used.add(raw_backend)
         oof_lgbm[val_idx] = val_prob_lgb
 
-        # 3. Calibrate LightGBM on a chronological inner split (no future leakage into val).
+        # 3. Calibrate on a chronological inner split (no future leakage into val).
         split_inner = int(len(train_idx) * 0.85)
-        cal_estimator = Pipeline(
-            steps=[
-                ("prep", build_preprocessor()),
-                (
-                    "model",
-                    LGBMClassifier(
-                        n_estimators=350,
-                        learning_rate=0.04,
-                        num_leaves=31,
-                        colsample_bytree=0.8,
-                        subsample=0.8,
-                        subsample_freq=1,
-                        min_child_samples=40,
-                        scale_pos_weight=scale_pos_weight,
-                        random_state=seed + fold,
-                        n_jobs=-1,
-                        verbose=-1,
-                    ),
-                ),
-            ]
-        )
-        cal_estimator.fit(X_train.iloc[:split_inner], y_train[:split_inner])
-        calibrator = CalibratedClassifierCV(estimator=cal_estimator, method="sigmoid", cv="prefit")
-        calibrator.fit(X_train.iloc[split_inner:], y_train[split_inner:])
-        val_prob_cal = calibrator.predict_proba(X_val)[:, 1]
+        X_cal_train, y_cal_train = X_train.iloc[:split_inner], y_train_f[:split_inner]
+        X_cal_hold, y_cal_hold = X_train.iloc[split_inner:], y_train_f[split_inner:]
+
+        cal_backend = "LightGBM_calibrated"
+        try:
+            cal_estimator = _build_lgbm_pipeline(scale_pos_weight=scale_pos_weight, seed=seed + fold)
+            cal_estimator.fit(X_cal_train, y_cal_train)
+            calibrator = _LogitPlattCalibrator(cal_estimator).fit(X_cal_hold, y_cal_hold)
+            val_prob_cal = calibrator.predict_proba(X_val)[:, 1]
+        except OSError:
+            cal_backend = "HistGradientBoostingClassifier_fallback_calibrated"
+            cal_estimator = _build_hgb_fallback_pipeline(seed=seed + fold)
+            cal_estimator.fit(X_cal_train, y_cal_train)
+            calibrator = _LogitPlattCalibrator(cal_estimator).fit(X_cal_hold, y_cal_hold)
+            val_prob_cal = calibrator.predict_proba(X_val)[:, 1]
+        backends_used.add(cal_backend)
         oof_lgbm_cal[val_idx] = val_prob_cal
 
         fold_records.append(
@@ -196,6 +243,8 @@ def run_training_and_evaluation(df: pd.DataFrame, n_splits: int = 5, seed: int =
                 "val_end": str(data.loc[val_idx[-1], "order_ts"]),
                 "val_n": int(len(val_idx)),
                 "val_pos_rate": float(y_val.mean()),
+                "raw_backend": raw_backend,
+                "cal_backend": cal_backend,
                 "logreg": _compute_metrics(y_val, val_prob_lr),
                 "lgbm_raw": _compute_metrics(y_val, val_prob_lgb),
                 "lgbm_calibrated": _compute_metrics(y_val, val_prob_cal),
@@ -207,25 +256,29 @@ def run_training_and_evaluation(df: pd.DataFrame, n_splits: int = 5, seed: int =
     summary = {
         "n_splits": n_splits,
         "oof_rows_evaluated": int(valid_mask.sum()),
+        "model_backends_used": sorted(backends_used),
         "oof_logreg": _compute_metrics(y_eval, oof_logreg[valid_mask]),
         "oof_lgbm_raw": _compute_metrics(y_eval, oof_lgbm[valid_mask]),
         "oof_lgbm_calibrated": _compute_metrics(y_eval, oof_lgbm_cal[valid_mask]),
         "folds": fold_records,
     }
 
-    preds_df = data.loc[valid_mask, [
-        "order_id",
-        "user_id",
-        "order_ts",
-        "gross_amount",
-        "discount_amount",
-        "cogs",
-        "shipping_cost",
-        "contribution_margin_inr",
-        "gateway",
-        "device_os",
-        "is_chargeback",
-    ]].copy()
+    preds_df = data.loc[
+        valid_mask,
+        [
+            "order_id",
+            "user_id",
+            "order_ts",
+            "gross_amount",
+            "discount_amount",
+            "cogs",
+            "shipping_cost",
+            "contribution_margin_inr",
+            "gateway",
+            "device_os",
+            "is_chargeback",
+        ],
+    ].copy()
     preds_df["prob_logreg"] = oof_logreg[valid_mask]
     preds_df["prob_lgbm_raw"] = oof_lgbm[valid_mask]
     preds_df["prob_lgbm_calibrated"] = oof_lgbm_cal[valid_mask]
